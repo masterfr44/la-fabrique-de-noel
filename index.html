@@ -369,6 +369,7 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
 </div>
 <div id="board">
   <h2>🏆 Tableau des scores</h2>
+  <p id="boardMode"></p>
   <label>Ton prénom : <input id="playerName" maxlength="15" placeholder="Joueur" autocomplete="off"></label>
   <table>
     <thead><tr><th>#</th><th>Prénom</th><th>Cadeaux</th><th>Temps</th></tr></thead>
@@ -396,6 +397,8 @@ const SETTINGS = {
   giftsPerPileIcon: 5,              // combien de cadeaux pour un 🎁 dans le traîneau
   goal: 15000,                      // l'objectif à atteindre
   scoresKept: 5,                    // le nombre de lignes du tableau des scores
+  onlineUrl: "https://supabase.com/dashboard/project/xinbjhxgthajrxoiuypz",                    // classement commun : l'adresse du projet Supabase (https://….supabase.co)
+  onlineKey: "",                    // sa clé PUBLIQUE « sb_publishable_… » (jamais la clé secrète)
   duration: 300,                    // le temps pour y arriver, en secondes (300 = 5 min)
   giftsPerBonus: 10,                // chaque tranche de 10 cadeaux distribués…
   bonusSeconds: 1,                  // …ajoute ce nombre de secondes
@@ -783,17 +786,18 @@ try { nameInput.value = localStorage.getItem(SETTINGS.title + "-prenom") || ""; 
 nameInput.addEventListener("input", function () { saveRecord(SETTINGS.title + "-prenom", nameInput.value); });
 
 // Affiche le tableau ; la partie qui vient de finir est mise en couleur
-function showScores(latest) {
+function showScores(latest, list) {
+  const rows = list || scores;
   const body = document.querySelector("#scoreRows");
   body.textContent = "";
-  scores.forEach(function (score, i) {
+  rows.forEach(function (score, i) {
     const row = body.insertRow();
-    if (score === latest) { row.className = "latest"; }
+    if (score === latest || (latest && latest.id && score.id === latest.id)) { row.className = "latest"; }
     [i + 1, score.name, score.gifts, score.won ? score.time + " s" : "⌛ perdu"].forEach(function (value) {
       row.insertCell().textContent = value;
     });
   });
-  if (scores.length === 0) {
+  if (rows.length === 0) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = 4;
     cell.textContent = "Pas encore de score : à toi de jouer !";
@@ -811,6 +815,53 @@ function addScore(won) {
   scores = scores.slice(0, SETTINGS.scoresKept);
   saveRecord(scoresKey, JSON.stringify(scores));
   showScores(score);
+  if (online) { sendOnlineScore(score); }
+}
+
+// ===== Le tableau commun à tous les appareils (base de données Supabase) =====
+// Sans adresse ni clé dans les réglages, le tableau reste propre à chaque appareil.
+const online = SETTINGS.onlineUrl !== "" && SETTINGS.onlineKey !== "";
+const boardMode = document.querySelector("#boardMode");
+
+// Envoie une demande à la table « scores »
+async function askServer(query, options) {
+  const settings = options || {};
+  settings.headers = Object.assign({ apikey: SETTINGS.onlineKey, "Content-Type": "application/json" }, settings.headers);
+  const answer = await fetch(SETTINGS.onlineUrl.replace(/\/+$/, "") + "/rest/v1/scores" + query, settings);
+  if (!answer.ok) { throw new Error("Erreur " + answer.status); }
+  return answer.json();
+}
+
+// Va chercher le classement commun : les victoires les plus rapides, puis les plus gros totaux
+async function loadOnlineScores(latest) {
+  try {
+    const base = "?select=id,name,gifts,time,won&goal=eq." + SETTINGS.goal + "&limit=" + SETTINGS.scoresKept;
+    const lists = await Promise.all([
+      askServer(base + "&won=is.true&order=time.asc"),
+      askServer(base + "&won=is.false&order=gifts.desc")
+    ]);
+    showScores(latest, lists[0].concat(lists[1]).slice(0, SETTINGS.scoresKept));
+    boardMode.textContent = "🌍 Classement commun à tous les joueurs";
+  } catch (e) {
+    showScores();
+    boardMode.textContent = "⚠️ Classement commun indisponible : scores de cet appareil";
+  }
+}
+
+async function sendOnlineScore(score) {
+  let saved;
+  try {
+    const answer = await askServer("", {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ name: score.name, gifts: score.gifts, time: score.time, won: score.won, goal: SETTINGS.goal })
+    });
+    saved = answer[0];
+  } catch (e) {
+    boardMode.textContent = "⚠️ Score non envoyé : il est gardé sur cet appareil";
+    return;
+  }
+  loadOnlineScores(saved);
 }
 
 // Fin de partie : gagnée si l'objectif est atteint, perdue si le temps est écoulé
@@ -866,6 +917,12 @@ function newGame() {
 
 document.querySelector("#replay").addEventListener("click", newGame);
 showScores();
+if (online) {
+  loadOnlineScores();
+  setInterval(function () { if (playing) { loadOnlineScores(); } }, 30000);   // les scores des autres
+} else {
+  boardMode.textContent = "📱 Scores de cet appareil seulement";
+}
 newGame();
 </script>
 </body>
