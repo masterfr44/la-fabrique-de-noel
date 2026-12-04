@@ -253,6 +253,8 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
   #zone { padding-left: 16px; padding-right: 16px; }
   #shop { position: static; width: auto; flex-direction: row; flex-wrap: wrap; order: -2; }
   #sleigh { position: relative; left: 0; bottom: 0; max-width: 100%; flex-shrink: 0; order: -1; }
+  /* assez haut pour les bois des rennes, même quand le traîneau est vide */
+  #sleigh { display: flex; flex-direction: column; justify-content: flex-end; min-height: 96px; }
   #cart { width: 55%; }
   #sleigh #deer { left: 53%; width: 47%; }
   #zone::after { display: none; }
