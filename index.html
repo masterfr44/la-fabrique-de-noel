@@ -248,6 +248,21 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
 #board th { color: var(--soft); }
 #board tr.latest { color: var(--accent); font-weight: bold; }
 
+/* La distribution : le traîneau et les rennes s'envolent, puis reviennent par la gauche */
+#deliver { flex-shrink: 0; font-size: 1rem; padding: 8px 18px; border: 2px solid var(--accent); }
+#deliver:disabled { opacity: 0.5; cursor: not-allowed; }
+#sleigh.flying { z-index: 3; animation: fly 3s ease-in-out; }
+@keyframes fly {
+  0%   { transform: translate(0, 0) rotate(0); }
+  12%  { transform: translate(30px, -40px) rotate(-10deg); }
+  48%  { transform: translate(1000px, -480px) rotate(-18deg); opacity: 1; }
+  49%  { transform: translate(1000px, -480px); opacity: 0; }
+  51%  { transform: translate(-420px, -220px) rotate(12deg); opacity: 0; }
+  52%  { opacity: 1; }
+  90%  { transform: translate(-20px, -12px) rotate(4deg); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+
 /* Petit écran : tout se range en colonne */
 @media (max-width: 860px) {
   #zone { padding-left: 16px; padding-right: 16px; }
@@ -260,7 +275,8 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
   #zone::after { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .smoke, .trot, #pile span.falling { animation: none; }
+  .smoke, .trot, #pile span.falling, #sleigh.flying, .confetti { animation: none; }
+  .confetti { display: none; }
 }
 </style>
 </head>
@@ -271,8 +287,11 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
   <span>🎯 Objectif : <span id="goalText">15000</span></span>
   <span>🧝 Aides : <span id="perSecond">0</span> clic(s)/s</span>
   <span>⏳ Temps restant : <span id="time">5:00</span></span>
+  <span>🏠 Livrés : <span id="delivered">0</span></span>
+  <span>💾 Total sauvegardé : <span id="saved">0</span></span>
 </p>
 <div id="zone">
+  <button id="deliver" class="big-button">🛷 Distribuer</button>
   <p id="count">0</p>
   <div id="factory">
     <svg viewBox="0 0 250 78" aria-hidden="true">
@@ -362,7 +381,9 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
   seconde, et leur prix monte à chaque achat. Les améliorations s'achètent une seule fois et rendent
   tous tes lutins, toutes tes machines ou tous tes emballeurs plus rapides. Chaque usine ajoute la
   moitié de la production que tes aides ont au moment de l'achat. Tu as 5 minutes pour remplir le traîneau, sinon c'est
-  perdu. Ton record, c'est le meilleur temps.
+  perdu. Ton record, c'est le meilleur temps. Avec « Distribuer », le traîneau s'envole livrer ta
+  réserve : ces cadeaux sont sauvegardés et retirés de l'objectif, mais tu ne peux plus les dépenser.
+  Chaque tranche de 10 cadeaux distribués t'ajoute 30 secondes.
 </div>
 
 <script>
@@ -376,6 +397,8 @@ const SETTINGS = {
   goal: 15000,                      // l'objectif à atteindre
   scoresKept: 5,                    // le nombre de lignes du tableau des scores
   duration: 300,                    // le temps pour y arriver, en secondes (300 = 5 min)
+  giftsPerBonus: 10,                // chaque tranche de 10 cadeaux distribués…
+  bonusSeconds: 30,                 // …ajoute ce nombre de secondes
   helperName: "Lutin",               // la première aide à acheter
   helperEmoji: "🧝🏻",                // son emoji 🧝🏻 ⚙️
   helperPrice: 10,                  // son prix de départ
@@ -507,6 +530,8 @@ const recordText = document.querySelector("#recordText");
 
 let count = 0;              // les cadeaux emballés, disponibles pour la boutique
 let progress = 0;           // les clics déjà faits sur le cadeau en cours
+let delivered = 0;          // les cadeaux déjà distribués pendant cette partie
+let flying = false;         // vrai quand le traîneau est en train de voler
 let perSecond = 0;          // les clics d'emballage faits par les aides chaque seconde
 let helpers = 0;            // le nombre d'aides achetées, toutes confondues
 let helperPrice = SETTINGS.helperPrice;
@@ -533,15 +558,21 @@ const stepDots = SETTINGS.wrapStages.map(function () {
 });
 document.querySelector("#goalText").textContent = SETTINGS.goal + " " + SETTINGS.unit;
 
+// Le temps accordé : la durée de base, plus le bonus gagné en distribuant
+function timeLimit() {
+  return SETTINGS.duration + Math.floor(delivered / SETTINGS.giftsPerBonus) * SETTINGS.bonusSeconds;
+}
+
 // Affiche le temps qui reste sous la forme minutes:secondes
 function showTime() {
-  const left = SETTINGS.duration - seconds;
+  const left = timeLimit() - seconds;
   timeText.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
   timeText.classList.toggle("urgent", left <= 30);
 }
 
 // Ajuste la pile du traîneau au nombre de cadeaux (elle baisse quand on dépense)
 function updatePile() {
+  if (flying) { return; }   // pendant le vol, la pile part avec le traîneau
   const pile = document.querySelector("#pile");
   // 60 paquets au maximum (10 rangées), pour que la pile reste dans la zone
   const wanted = Math.min(60, Math.ceil(Math.min(count, SETTINGS.goal) / SETTINGS.giftsPerPileIcon));
@@ -594,8 +625,67 @@ function refresh() {
   buyWrapper.disabled = count < wrapperPrice;
   buyHelper.disabled = count < helperPrice;
   buyBig.disabled = count < bigPrice;
-  if (playing && count >= SETTINGS.goal) { endGame(); }
+  deliverButton.textContent = flying ? "🛷 Livraison en cours…" : "🛷 Distribuer " + count + " " + SETTINGS.giftEmoji;
+  deliverButton.disabled = !playing || flying || count === 0;
+  deliveredText.textContent = delivered;
+  // L'objectif affiché diminue à chaque livraison
+  document.querySelector("#goalText").textContent = Math.max(0, SETTINGS.goal - delivered) + " " + SETTINGS.unit;
+  savedText.textContent = readRecord(savedKey);
+  if (playing && totalGifts() >= SETTINGS.goal) { endGame(); }
 }
+
+// ===== La distribution : les cadeaux livrés sont à l'abri et comptent pour l'objectif =====
+const deliverButton = document.querySelector("#deliver");
+const deliveredText = document.querySelector("#delivered");
+const savedText = document.querySelector("#saved");
+const sleigh = document.querySelector("#sleigh");
+const savedKey = SETTINGS.title + "-livres";   // le total de toutes les parties, gardé par le navigateur
+const FLIGHT = 3000;                           // la durée du vol, en millisecondes (comme dans le CSS)
+let flightTimers = [];
+
+// Les cadeaux de la partie : ceux déjà livrés + ceux encore en réserve
+function totalGifts() { return delivered + count; }
+
+// Des cadeaux tombent du ciel pendant que le traîneau survole le village
+function dropGifts() {
+  for (let i = 0; i < 25; i = i + 1) {
+    const gift = document.createElement("span");
+    gift.className = "confetti";
+    gift.textContent = SETTINGS.giftEmoji;
+    gift.style.left = Math.random() * 95 + "%";
+    gift.style.animationDelay = 0.3 + Math.random() * 1.2 + "s";
+    gift.style.setProperty("--dx", (Math.random() - 0.5) * 80 + "px");
+    zone.appendChild(gift);
+    setTimeout(function () { gift.remove(); }, FLIGHT + 200);
+  }
+}
+
+// Fait revenir le traîneau tout de suite (fin du vol ou nouvelle partie)
+function landSleigh() {
+  flightTimers.forEach(clearTimeout);
+  flightTimers = [];
+  flying = false;
+  sleigh.classList.remove("flying");
+}
+
+deliverButton.addEventListener("click", function () {
+  if (!playing || flying || count === 0) { return; }
+  const load = count;
+  const limitBefore = timeLimit();
+  delivered = delivered + load;
+  const bonus = timeLimit() - limitBefore;
+  showTime();
+  saveRecord(savedKey, readRecord(savedKey) + load);
+  count = 0;
+  flying = true;
+  sleigh.classList.add("flying");
+  dropGifts();
+  floatText("✅ " + load + " " + SETTINGS.unit + " livrés ! +" + bonus + " s", deliverButton.offsetLeft, deliverButton.offsetTop);
+  // À mi-parcours le traîneau est hors de l'écran : on le vide
+  flightTimers.push(setTimeout(function () { document.querySelector("#pile").textContent = ""; }, FLIGHT / 2));
+  flightTimers.push(setTimeout(function () { landSleigh(); refresh(); }, FLIGHT));
+  refresh();
+});
 
 // Fait avancer l'emballage (clics du joueur ou des aides)
 function wrap(clicks) {
@@ -679,7 +769,7 @@ function tick() {
   showTime();
   wrap(perSecond);
   refresh();                // si l'objectif est atteint ici, la partie est gagnée
-  if (playing && seconds >= SETTINGS.duration) { endGame(); }
+  if (playing && seconds >= timeLimit()) { endGame(); }
 }
 
 // ===== Le tableau des scores (gardé par le navigateur) =====
@@ -712,7 +802,7 @@ function showScores(latest) {
 
 // Classement : les victoires d'abord (la plus rapide en tête), puis le plus de cadeaux
 function addScore(won) {
-  const score = { name: nameInput.value.trim() || "Joueur", gifts: count, time: seconds, won: won };
+  const score = { name: nameInput.value.trim() || "Joueur", gifts: totalGifts(), time: seconds, won: won };
   scores.push(score);
   scores.sort(function (a, b) {
     if (a.won !== b.won) { return a.won ? -1 : 1; }
@@ -727,14 +817,15 @@ function addScore(won) {
 function endGame() {
   playing = false;
   clearInterval(clock);
-  const won = count >= SETTINGS.goal;
+  deliverButton.disabled = true;
+  const won = totalGifts() >= SETTINGS.goal;
   // Nouvelle clé : les anciens records (sans emballage) ne sont pas comparables
   const recordKey = SETTINGS.title + "-emballage-" + SETTINGS.goal;
   const record = readRecord(recordKey);
   if (won) {
     finalText.textContent = "🎅 Noël est sauvé ! " + SETTINGS.goal + " " + SETTINGS.unit + " en " + seconds + " s";
   } else {
-    finalText.textContent = "⌛ Temps écoulé ! " + count + " / " + SETTINGS.goal + " " + SETTINGS.unit;
+    finalText.textContent = "⌛ Temps écoulé ! " + totalGifts() + " / " + SETTINGS.goal + " " + SETTINGS.unit;
   }
   if (won && (record === 0 || seconds < record)) {
     saveRecord(recordKey, seconds);
@@ -747,6 +838,8 @@ function endGame() {
 }
 
 function newGame() {
+  landSleigh();
+  delivered = 0;
   count = 0;
   progress = 0;
   perSecond = 0;
