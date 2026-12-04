@@ -1,0 +1,777 @@
+<!--
+Nom de mon jeux: La-fabrique-de-noel
+fonctionaliter: un cadeaux qui s'emballe en 3 click,
+un timers de 5min,compteur de cadeau.
+-->
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La fabrique de Noël</title>
+<style>
+/* Les couleurs viennent du panneau de réglages (voir le JavaScript) */
+:root {
+  --sky: #1f2633;
+  --text: #f4f7fb;
+  --accent: #f2c230;
+  --alert: #d64545;
+  --soft: #9fb3cc;
+}
+html, body { height: 100%; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--sky);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  text-align: center;
+  overflow-x: hidden;
+}
+h1 { margin: 0 0 6px; font-size: 2rem; }
+#hud {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  color: var(--accent);
+  font-weight: bold;
+  font-size: 1.1rem;
+  margin: 0 0 10px;
+}
+
+/* Le chrono devient rouge à la fin */
+#time.urgent { color: var(--alert); }
+
+/* La zone de jeu */
+#zone {
+  position: relative;
+  min-height: 340px;
+  max-width: 720px;
+  margin: 0 auto;
+  border: 2px solid var(--soft);
+  border-radius: 14px;
+  overflow: hidden;
+}
+button { font: inherit; cursor: pointer; }
+.big-button {
+  background: var(--accent);
+  color: #10141c;
+  border: none;
+  border-radius: 24px;
+  padding: 10px 24px;
+  font-size: 1.1rem;
+  font-weight: bold;
+}
+
+/* L'écran de fin, par-dessus la zone */
+#end {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 14, 22, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  z-index: 5;
+}
+#end[hidden] { display: none; }
+#end p { font-size: 1.5rem; margin: 0; }
+#end .record { color: var(--accent); font-size: 1.1rem; }
+
+/* Les règles, sous le jeu */
+#rules {
+  max-width: 720px;
+  margin: 14px auto 0;
+  text-align: left;
+  color: var(--soft);
+  line-height: 1.5;
+}
+#rules strong { color: var(--text); }
+
+/* Les petits textes qui s'envolent (« +1 ») */
+.float-text {
+  position: absolute;
+  color: var(--accent);
+  font-weight: bold;
+  font-size: 1.3rem;
+  pointer-events: none;
+  z-index: 4;
+  animation: rise 0.8s ease-out forwards;
+}
+@keyframes rise { to { transform: translateY(-50px); opacity: 0; } }
+
+/* La neige */
+.flake {
+  position: absolute;
+  top: -10px;
+  color: #ffffff;
+  opacity: 0.7;
+  pointer-events: none;
+  animation: fall linear infinite;
+}
+@keyframes fall { to { transform: translateY(480px); } }
+
+/* Les super-pouvoirs */
+.confetti {
+  position: absolute;
+  top: -20px;
+  pointer-events: none;
+  z-index: 6;
+  animation: drop 1.6s ease-in forwards;
+}
+@keyframes drop { to { transform: translate(var(--dx), 420px) rotate(540deg); opacity: 0.2; } }
+#zone.shake { animation: shake 0.5s; }
+@keyframes shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+#zone.rainbow { animation: rainbow 2s linear infinite; }
+@keyframes rainbow { to { filter: hue-rotate(360deg); } }
+#hero.giant { transform: scale(2); }
+.storm { animation-duration: 1.2s !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flake { display: none; }
+  #garland { animation: none !important; }
+}
+
+#zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+#hero { font-size: 96px; line-height: 1; background: none; border: none; transition: transform 0.08s; }
+#hero:active { transform: scale(0.9); }
+#count { font-size: 1.8rem; font-weight: bold; margin: 0; }
+/* Les 3 points qui montrent où en est l'emballage */
+#steps { display: flex; gap: 8px; }
+.step { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); }
+.step.done { background: var(--accent); }
+#shop { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.shop-item {
+  border: 2px solid var(--accent); background: none; color: var(--text);
+  border-radius: 12px; padding: 8px 12px; min-width: 150px;
+}
+.shop-item:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Le traîneau à gauche, avec la pile de cadeaux dedans */
+#zone { padding-left: 196px; }
+#sleigh { position: absolute; left: 10px; bottom: 10px; width: 176px; pointer-events: none; }
+#pile {
+  display: flex;
+  flex-wrap: wrap-reverse;      /* la pile se remplit de bas en haut */
+  justify-content: center;
+  width: 144px;                 /* 6 cadeaux par rangée */
+  margin: 0 auto;
+}
+#pile span { width: 24px; line-height: 24px; font-size: 20px; }
+/* Le cadeau part du haut de la zone (--fall est calculé par le JavaScript) */
+#pile span.falling { position: relative; z-index: 3; animation: land 0.8s ease-in backwards; }
+@keyframes land { from { transform: translateY(var(--fall)); } }
+#sleigh svg { display: block; width: 100%; margin-top: -8px; position: relative; }
+/* ===== Le décor de Noël ===== */
+html { background: var(--sky); }
+h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e1f1f; }
+/* La guirlande lumineuse */
+#garland {
+  max-width: 720px;
+  height: 14px;
+  margin: 0 auto 10px;
+  background:
+    radial-gradient(circle, #ff5a5a 5px, transparent 6px) 0 0 / 72px 14px,
+    radial-gradient(circle, #ffd84d 5px, transparent 6px) 24px 0 / 72px 14px,
+    radial-gradient(circle, #4fd67a 5px, transparent 6px) 48px 0 / 72px 14px;
+  animation: twinkle 1.2s ease-in-out infinite alternate;
+}
+@keyframes twinkle { from { opacity: 0.45; } to { opacity: 1; } }
+/* La nuit, avec le sol enneigé en bas */
+#zone {
+  border: 3px solid #c0392b;
+  padding-bottom: 40px;
+  background:
+    linear-gradient(to top, #e8f1fb 28px, transparent 28px),
+    linear-gradient(#0b1a36, #24507a);
+}
+/* Le sapin */
+#zone::after { content: "🎄"; position: absolute; right: 10px; bottom: 16px; font-size: 56px; line-height: 1; pointer-events: none; }
+.shop-item { background: #1f6b45; }
+.big-button { background: #c0392b; color: #ffffff; }
+
+/* ===== La disposition : traîneau à gauche, usine au milieu, bonus à droite ===== */
+#zone, #garland, #rules { max-width: 860px; }
+#zone { min-height: 420px; padding-left: 196px; padding-right: 196px; gap: 8px; }
+#zone { justify-content: flex-end; padding-bottom: 14px; }   /* l'usine est posée sur la neige */
+#shop { position: absolute; top: 14px; right: 10px; width: 176px; flex-direction: column; flex-wrap: nowrap; }
+.shop-item { min-width: 0; }
+#zone { min-height: 450px; }
+#shop { gap: 6px; }
+#shop .shop-item { font-size: 0.8rem; padding: 4px 6px; }
+#shop .upgrade { background: #7a2430; border-style: dashed; }
+
+/* La petite usine qui entoure le jouet à cliquer.
+   Ne pas lui mettre « position » : les petits textes « +1 » sont placés par rapport à la zone. */
+#factory { width: 250px; max-width: 100%; flex-shrink: 0; }
+#factory svg { display: block; width: 100%; }
+#workshop {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 12px 0;
+  background: repeating-linear-gradient(#9c3b2e 0 14px, #84301f 14px 16px);
+  border: 3px solid #5d2116;
+  border-top: none;
+}
+#workshop #hero {
+  width: 150px; height: 120px;
+  background: #ffe9a8;
+  border: 5px solid #5d2116;
+  border-radius: 60px 60px 8px 8px;
+  font-size: 80px;
+}
+#workshop .step { background: #5d2116; }
+#workshop .step.done { background: var(--accent); }
+/* Le tapis roulant */
+#belt { height: 14px; margin: 0 -10px; border-radius: 7px; background: repeating-linear-gradient(90deg, #444b57 0 12px, #6b7482 12px 24px); }
+.smoke { fill: #dfe7f2; opacity: 0; animation: puff 2.4s ease-out infinite; }
+.smoke.late { animation-delay: 1.2s; }
+@keyframes puff { 0% { opacity: 0.8; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
+
+/* L'attelage : le traîneau, puis les 4 rennes devant lui */
+#zone, #garland, #rules { max-width: 900px; }
+#zone { padding-left: 340px; }
+#sleigh { width: 320px; }
+#cart { width: 176px; }
+#sleigh #deer { position: absolute; left: 170px; bottom: 2px; width: 150px; margin: 0; overflow: visible; }
+.trot { animation: trot 0.5s ease-in-out infinite alternate; }
+.trot.late { animation-delay: -0.5s; }
+@keyframes trot { to { transform: translateY(-3px); } }
+
+/* Le tableau des scores */
+#board { max-width: 900px; margin: 14px auto 0; padding: 10px 14px; border: 2px solid var(--accent); border-radius: 14px; }
+#board h2 { margin: 0 0 8px; font-family: Georgia, serif; color: var(--accent); font-size: 1.3rem; }
+#board input { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--soft); max-width: 160px; }
+#board table { width: 100%; margin-top: 8px; border-collapse: collapse; }
+#board th, #board td { padding: 4px 6px; border-bottom: 1px solid rgba(159, 179, 204, 0.3); overflow-wrap: anywhere; }
+#board th { color: var(--soft); }
+#board tr.latest { color: var(--accent); font-weight: bold; }
+
+/* Petit écran : tout se range en colonne */
+@media (max-width: 860px) {
+  #zone { padding-left: 16px; padding-right: 16px; }
+  #shop { position: static; width: auto; flex-direction: row; flex-wrap: wrap; order: -2; }
+  #sleigh { position: relative; left: 0; bottom: 0; max-width: 100%; flex-shrink: 0; order: -1; }
+  #cart { width: 55%; }
+  #sleigh #deer { left: 53%; width: 47%; }
+  #zone::after { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .smoke, .trot, #pile span.falling { animation: none; }
+}
+</style>
+</head>
+<body>
+<h1 id="gameTitle">La fabrique de Noël</h1>
+<div id="garland" aria-hidden="true"></div>
+<p id="hud">
+  <span>🎯 Objectif : <span id="goalText">15000</span></span>
+  <span>🧝 Aides : <span id="perSecond">0</span> clic(s)/s</span>
+  <span>⏳ Temps restant : <span id="time">5:00</span></span>
+</p>
+<div id="zone">
+  <p id="count">0</p>
+  <div id="factory">
+    <svg viewBox="0 0 250 78" aria-hidden="true">
+      <!-- la fumée -->
+      <circle class="smoke" cx="198" cy="20" r="8"/>
+      <circle class="smoke late" cx="204" cy="22" r="6"/>
+      <!-- la cheminée -->
+      <rect x="186" y="24" width="26" height="54" fill="#5d2116"/>
+      <rect x="182" y="22" width="34" height="8" fill="#e8f1fb"/>
+      <!-- le toit en dents de scie, couvert de neige -->
+      <path d="M2 78 V38 L84 66 V38 L166 66 V38 L248 66 V78 Z" fill="#5d2116"/>
+      <path d="M2 38 L84 66 M84 38 L166 66 M166 38 L248 66" stroke="#e8f1fb" stroke-width="6" stroke-linecap="round"/>
+    </svg>
+    <div id="workshop">
+      <button id="hero" aria-label="Emballer le cadeau">🧸</button>
+      <div id="steps"></div>
+    </div>
+    <div id="belt"></div>
+  </div>
+  <div id="shop">
+    <button class="shop-item" id="buyHelper"></button>
+    <button class="shop-item" id="buyBig"></button>
+    <button class="shop-item" id="buyWrapper"></button>
+    <button class="shop-item" id="buyPlant"></button>
+    <button class="shop-item upgrade" id="upgradeHelper"></button>
+    <button class="shop-item upgrade" id="upgradeBig"></button>
+    <button class="shop-item upgrade" id="upgradeWrapper"></button>
+  </div>
+  <div id="sleigh" aria-hidden="true">
+    <div id="cart">
+      <div id="pile"></div>
+      <svg viewBox="0 0 176 64">
+        <!-- la caisse rouge -->
+        <path d="M8 4 Q14 12 28 10 H150 Q166 10 170 0 Q176 30 150 42 H34 Q10 40 8 4 Z" fill="#c0392b" stroke="#f2c230" stroke-width="3"/>
+        <!-- les montants et le patin doré -->
+        <path d="M48 42 V56 M128 42 V56" stroke="#f2c230" stroke-width="4"/>
+        <path d="M12 56 H150 Q172 56 170 40" fill="none" stroke="#f2c230" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <svg id="deer" viewBox="0 0 150 86">
+      <defs>
+        <!-- un renne, dessiné une fois et réutilisé 4 fois -->
+        <g id="reindeer">
+          <path d="M16 46 L12 68 M24 48 L26 68 M42 48 L40 68 M49 46 L54 68" stroke="#7a4a28" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="11" cy="37" r="4" fill="#f1e3d0"/>
+          <ellipse cx="32" cy="42" rx="21" ry="11" fill="#a96b3d" stroke="#5a341b"/>
+          <path d="M43 39 L51 20 L60 24 L53 45 Z" fill="#a96b3d"/>
+          <ellipse cx="60" cy="22" rx="10" ry="7" fill="#a96b3d" stroke="#5a341b"/>
+          <path d="M55 16 L49 3 M52 9 L44 8 M60 15 L62 2 M61 8 L69 5" fill="none" stroke="#e8cfa4" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="62" cy="20" r="1.6" fill="#1b1b1b"/>
+          <circle cx="70" cy="23" r="2.5" fill="#2b1a10"/>
+          <path d="M47 32 L58 36" stroke="#c0392b" stroke-width="4"/>
+          <circle cx="53" cy="38" r="2.5" fill="#f2c230"/>
+        </g>
+      </defs>
+      <!-- les rênes qui relient le traîneau aux rennes -->
+      <path d="M0 58 L67 36 L133 36 M0 66 L53 50 L119 50" fill="none" stroke="#f2c230" stroke-width="1.5"/>
+      <!-- 2 rennes derrière, puis 2 devant -->
+      <g transform="translate(14 2)"><use class="trot late" href="#reindeer"/></g>
+      <g transform="translate(78 2)"><use class="trot" href="#reindeer"/></g>
+      <g transform="translate(0 16)"><use class="trot" href="#reindeer"/></g>
+      <g transform="translate(66 16)">
+        <g class="trot late">
+          <use href="#reindeer"/>
+          <circle cx="70.5" cy="23" r="3.5" fill="#ff3b3b"/>  <!-- le nez rouge du premier -->
+        </g>
+      </g>
+    </svg>
+  </div>
+  <div id="end" hidden>
+    <p id="final"></p>
+    <p class="record" id="recordText"></p>
+    <button class="big-button" id="replay">Rejouer</button>
+  </div>
+</div>
+<div id="board">
+  <h2>🏆 Tableau des scores</h2>
+  <label>Ton prénom : <input id="playerName" maxlength="15" placeholder="Joueur" autocomplete="off"></label>
+  <table>
+    <thead><tr><th>#</th><th>Prénom</th><th>Cadeaux</th><th>Temps</th></tr></thead>
+    <tbody id="scoreRows"></tbody>
+  </table>
+</div>
+<div id="rules">
+  <strong>Les règles.</strong> Le Père Noël part bientôt ! Clique 3 fois sur le jouet pour emballer
+  un cadeau. Dépense tes cadeaux pour recruter des aides : elles cliquent toutes seules, chaque
+  seconde, et leur prix monte à chaque achat. Les améliorations s'achètent une seule fois et rendent
+  tous tes lutins, toutes tes machines ou tous tes emballeurs plus rapides. Chaque usine ajoute la
+  moitié de la production que tes aides ont au moment de l'achat. Tu as 5 minutes pour remplir le traîneau, sinon c'est
+  perdu. Ton record, c'est le meilleur temps.
+</div>
+
+<script>
+// ===== RÉGLAGES · change les valeurs, puis relance le jeu =====
+const SETTINGS = {
+  title: "La fabrique de Noël",     // le titre du jeu
+  wrapStages: ["🧸", "📦", "🎀"],    // le cadeau avant chaque clic (1 emoji = 1 clic à faire)
+  giftEmoji: "🎁",                   // le cadeau terminé
+  unit: "cadeaux",                  // le nom de ce qu'on produit
+  giftsPerPileIcon: 5,              // combien de cadeaux pour un 🎁 dans le traîneau
+  goal: 15000,                      // l'objectif à atteindre
+  scoresKept: 5,                    // le nombre de lignes du tableau des scores
+  duration: 300,                    // le temps pour y arriver, en secondes (300 = 5 min)
+  helperName: "Lutin",               // la première aide à acheter
+  helperEmoji: "🧝🏻",                // son emoji 🧝🏻 ⚙️
+  helperPrice: 10,                  // son prix de départ
+  helperPower: 1,                   // ses clics d'emballage chaque seconde
+  bigHelperName: "Machine",         // la deuxième aide, plus chère
+  bigHelperEmoji: "🏭",              // son emoji
+  bigHelperPrice: 40,               // son prix de départ
+  bigHelperPower: 5,                // ses clics d'emballage chaque seconde
+  hoverHelperName: "Emballeur",      // la troisième aide, la plus puissante
+  hoverHelperEmoji: "🤖",             // son emoji
+  hoverHelperPrice: 100,             // son prix de départ
+  hoverHelperPower: 15,              // ses clics d'emballage chaque seconde
+  helperUpgradePrice: 70,            // le prix de l'amélioration des lutins
+  helperUpgradePower: 3,             // les clics/s de chaque lutin amélioré
+  bigUpgradePrice: 150,              // le prix de l'amélioration des machines
+  bigUpgradePower: 10,               // les clics/s de chaque machine améliorée
+  hoverUpgradePrice: 300,            // le prix de l'amélioration des emballeurs
+  hoverUpgradePower: 30,             // les clics/s de chaque emballeur amélioré (x2)
+  plantName: "Usine",                // la quatrième aide
+  plantEmoji: "🏗️",                   // son emoji
+  plantPrice: 1000,                  // son prix de départ
+  plantPriceFactor: 2,               // son prix est multiplié par ce nombre à chaque achat
+  plantShare: 0.5,                   // elle ajoute cette part de la production actuelle (0.5 = la moitié)
+  sky: "#10213f",                   // la couleur du fond
+  accent: "#f2c230",                // la couleur du score et des boutons
+  snowflakes: 150,                    // le nombre de flocons de neige
+  confettiEmojis: ["🎉", "✨", "⭐"],  // les confettis du super-pouvoir
+};
+// ===== Ne touche pas en dessous, sauf pour ton défi d'une ligne
+// (il est plus bas : Ctrl+F, puis tape DÉFI) =====
+
+// ===== LES SUPER-POUVOIRS · chacun se déclenche en une ligne =====
+// Une pluie de confettis
+function confetti() {
+  const pieces = SETTINGS.confettiEmojis;
+  for (let i = 0; i < 50; i = i + 1) {
+    const piece = document.createElement("span");
+    piece.className = "confetti";
+    piece.textContent = pieces[i % pieces.length];
+    piece.style.left = Math.random() * 100 + "%";
+    piece.style.animationDelay = Math.random() * 0.6 + "s";
+    piece.style.setProperty("--dx", (Math.random() - 0.5) * 120 + "px");
+    zone.appendChild(piece);
+    setTimeout(function () { piece.remove(); }, 2400);
+  }
+}
+// Une tempête de neige : la neige arrive (s'il n'y en a pas) et tombe trois fois plus vite
+function snowStorm() {
+  if (document.querySelectorAll(".flake").length === 0) { makeSnow(60); }
+  document.querySelectorAll(".flake").forEach(function (flake) { flake.classList.add("storm"); });
+}
+// La zone de jeu tremble
+function shake() {
+  zone.classList.remove("shake");
+  void zone.offsetWidth;
+  zone.classList.add("shake");
+}
+// Les couleurs de la zone tournent en boucle
+function rainbowSky() { zone.classList.add("rainbow"); }
+// Le personnage principal devient géant pendant trois secondes
+function giant() {
+  const hero = document.querySelector("#hero");
+  hero.classList.add("giant");
+  setTimeout(function () { hero.classList.remove("giant"); }, 3000);
+}
+
+// ===== Les outils du jeu =====
+// Un petit texte qui s'envole depuis un endroit de la zone
+function floatText(text, x, y) {
+  const item = document.createElement("span");
+  item.className = "float-text";
+  item.textContent = text;
+  item.style.left = x + "px";
+  item.style.top = y + "px";
+  zone.appendChild(item);
+  setTimeout(function () { item.remove(); }, 900);
+}
+// Le record est gardé par le navigateur, quand il le permet
+function readRecord(key) {
+  try { return Number(localStorage.getItem(key)) || 0; } catch (e) { return 0; }
+}
+function saveRecord(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* tant pis */ }
+}
+// Remet la zone dans son état normal (au début de chaque partie)
+function resetPowers() {
+  zone.classList.remove("rainbow");
+  document.querySelectorAll(".flake").forEach(function (flake) { flake.classList.remove("storm"); });
+}
+// Les réglages de couleur et la neige s'appliquent à la page
+function applySettings() {
+  document.title = SETTINGS.title;
+  document.querySelector("#gameTitle").textContent = SETTINGS.title;
+  document.documentElement.style.setProperty("--sky", SETTINGS.sky);
+  document.documentElement.style.setProperty("--accent", SETTINGS.accent);
+  makeSnow(SETTINGS.snowflakes);
+}
+// Fait tomber des flocons à des places et des vitesses au hasard
+function makeSnow(count) {
+  for (let i = 0; i < count; i = i + 1) {
+    const flake = document.createElement("span");
+    flake.className = "flake";
+    flake.textContent = "•";
+    flake.style.left = Math.random() * 100 + "%";
+    flake.style.fontSize = 6 + Math.random() * 10 + "px";
+    flake.style.animationDuration = 4 + Math.random() * 6 + "s";
+    flake.style.animationDelay = -Math.random() * 10 + "s";
+    zone.appendChild(flake);
+  }
+}
+
+
+// Les éléments de la page qu'on va manipuler
+const zone = document.querySelector("#zone");
+const hero = document.querySelector("#hero");
+const countText = document.querySelector("#count");
+const perSecondText = document.querySelector("#perSecond");
+const timeText = document.querySelector("#time");
+const buyHelper = document.querySelector("#buyHelper");
+const buyBig = document.querySelector("#buyBig");
+const buyWrapper = document.querySelector("#buyWrapper");
+const upgradeHelper = document.querySelector("#upgradeHelper");
+const upgradeBig = document.querySelector("#upgradeBig");
+const upgradeWrapper = document.querySelector("#upgradeWrapper");
+const buyPlant = document.querySelector("#buyPlant");
+const endScreen = document.querySelector("#end");
+const finalText = document.querySelector("#final");
+const recordText = document.querySelector("#recordText");
+
+let count = 0;              // les cadeaux emballés, disponibles pour la boutique
+let progress = 0;           // les clics déjà faits sur le cadeau en cours
+let perSecond = 0;          // les clics d'emballage faits par les aides chaque seconde
+let helpers = 0;            // le nombre d'aides achetées, toutes confondues
+let helperPrice = SETTINGS.helperPrice;
+let bigPrice = SETTINGS.bigHelperPrice;
+let wrapperPrice = SETTINGS.hoverHelperPrice;
+let helperCount = 0;        // le nombre de lutins recrutés
+let bigCount = 0;           // le nombre de machines achetées
+let helperUpgraded = false;
+let bigUpgraded = false;
+let wrapperCount = 0;       // le nombre d'emballeurs recrutés
+let wrapperUpgraded = false;
+let plantPrice = SETTINGS.plantPrice;
+let seconds = 0;
+let clock = null;
+let playing = false;
+
+applySettings();
+// Un petit point par clic nécessaire
+const stepDots = SETTINGS.wrapStages.map(function () {
+  const dot = document.createElement("span");
+  dot.className = "step";
+  document.querySelector("#steps").appendChild(dot);
+  return dot;
+});
+document.querySelector("#goalText").textContent = SETTINGS.goal + " " + SETTINGS.unit;
+
+// Affiche le temps qui reste sous la forme minutes:secondes
+function showTime() {
+  const left = SETTINGS.duration - seconds;
+  timeText.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  timeText.classList.toggle("urgent", left <= 30);
+}
+
+// Ajuste la pile du traîneau au nombre de cadeaux (elle baisse quand on dépense)
+function updatePile() {
+  const pile = document.querySelector("#pile");
+  // 60 paquets au maximum (10 rangées), pour que la pile reste dans la zone
+  const wanted = Math.min(60, Math.ceil(Math.min(count, SETTINGS.goal) / SETTINGS.giftsPerPileIcon));
+  let delay = 0;            // plusieurs cadeaux d'un coup tombent l'un après l'autre
+  while (pile.children.length < wanted) {
+    const gift = document.createElement("span");
+    gift.textContent = SETTINGS.giftEmoji;
+    pile.appendChild(gift);
+    // Distance entre le haut de la zone et la place du cadeau dans la pile
+    const distance = gift.getBoundingClientRect().bottom - zone.getBoundingClientRect().top;
+    gift.style.setProperty("--fall", -distance + "px");
+    gift.style.animationDelay = delay + "s";
+    gift.className = "falling";
+    delay = delay + 0.08;
+  }
+  while (pile.children.length > wanted) { pile.lastChild.remove(); }
+}
+
+// La puissance actuelle d'un lutin et d'une machine (avec ou sans amélioration)
+function helperPower() { return helperUpgraded ? SETTINGS.helperUpgradePower : SETTINGS.helperPower; }
+function bigPower() { return bigUpgraded ? SETTINGS.bigUpgradePower : SETTINGS.bigHelperPower; }
+
+function wrapperPower() { return wrapperUpgraded ? SETTINGS.hoverUpgradePower : SETTINGS.hoverHelperPower; }
+// Ce qu'une usine ajouterait maintenant : une part de la production actuelle, en clics entiers
+function plantPower() { return Math.floor(perSecond * SETTINGS.plantShare); }
+
+// Le texte et l'état d'un bouton d'amélioration
+function showUpgrade(button, emoji, name, power, price, bought) {
+  button.textContent = bought
+    ? "✅ " + emoji + " " + name + " : " + power + " clics/s"
+    : "⬆️ " + emoji + " " + name + " à " + power + " clics/s : " + price + " " + SETTINGS.giftEmoji;
+  button.disabled = bought || count < price;
+}
+
+// Met tout l'affichage à jour
+function refresh() {
+  updatePile();
+  countText.textContent = count + " " + SETTINGS.unit;
+  perSecondText.textContent = perSecond;
+  hero.textContent = SETTINGS.wrapStages[progress];
+  stepDots.forEach(function (dot, i) { dot.classList.toggle("done", i < progress); });
+  buyHelper.textContent = SETTINGS.helperEmoji + " " + SETTINGS.helperName + " (+" + helperPower() + (helperPower() > 1 ? " clics/s) : " : " clic/s) : ") + helperPrice + " " + SETTINGS.giftEmoji;
+  buyBig.textContent = SETTINGS.bigHelperEmoji + " " + SETTINGS.bigHelperName + " (+" + bigPower() + " clics/s) : " + bigPrice + " " + SETTINGS.giftEmoji;
+  showUpgrade(upgradeHelper, SETTINGS.helperEmoji, SETTINGS.helperName, SETTINGS.helperUpgradePower, SETTINGS.helperUpgradePrice, helperUpgraded);
+  showUpgrade(upgradeBig, SETTINGS.bigHelperEmoji, SETTINGS.bigHelperName, SETTINGS.bigUpgradePower, SETTINGS.bigUpgradePrice, bigUpgraded);
+  buyWrapper.textContent = SETTINGS.hoverHelperEmoji + " " + SETTINGS.hoverHelperName + " (+" + wrapperPower() + " clics/s) : " + wrapperPrice + " " + SETTINGS.giftEmoji;
+  showUpgrade(upgradeWrapper, SETTINGS.hoverHelperEmoji, SETTINGS.hoverHelperName, SETTINGS.hoverUpgradePower, SETTINGS.hoverUpgradePrice, wrapperUpgraded);
+  buyPlant.textContent = SETTINGS.plantEmoji + " " + SETTINGS.plantName + " (+" + plantPower() + " clics/s) : " + plantPrice + " " + SETTINGS.giftEmoji;
+  buyPlant.disabled = count < plantPrice || plantPower() === 0;   // inutile sans production
+  buyWrapper.disabled = count < wrapperPrice;
+  buyHelper.disabled = count < helperPrice;
+  buyBig.disabled = count < bigPrice;
+  if (playing && count >= SETTINGS.goal) { endGame(); }
+}
+
+// Fait avancer l'emballage (clics du joueur ou des aides)
+function wrap(clicks) {
+  const total = progress + clicks;
+  const finished = Math.floor(total / SETTINGS.wrapStages.length);
+  progress = total % SETTINGS.wrapStages.length;
+  count = count + finished;
+  if (finished > 0) {
+    floatText("+" + finished + " " + SETTINGS.giftEmoji, hero.offsetLeft + hero.offsetWidth / 2, hero.offsetTop);
+  }
+}
+
+hero.addEventListener("click", function () {
+  if (!playing) { return; }
+  wrap(1);
+  refresh();
+});
+
+// Acheter une aide : on paie, la production monte, le prix augmente
+function buy(price, power) {
+  count = count - price;
+  perSecond = perSecond + power;
+  helpers = helpers + 1;
+
+  // ===== TON DÉFI D'UNE LIGNE =====
+  // Choisis un super-pouvoir et le nombre d'aides achetées qui le déclenche :
+  // confetti(), snowStorm(), shake(), rainbowSky(), giant()
+  // exemple : if (helpers === 3) { rainbowSky(); }
+
+}
+buyHelper.addEventListener("click", function () {
+  buy(helperPrice, helperPower());
+  helperCount = helperCount + 1;
+  helperPrice = Math.round(helperPrice * 1.5);
+  refresh();
+});
+buyBig.addEventListener("click", function () {
+  buy(bigPrice, bigPower());
+  bigCount = bigCount + 1;
+  bigPrice = Math.round(bigPrice * 1.5);
+  refresh();
+});
+buyWrapper.addEventListener("click", function () {
+  buy(wrapperPrice, wrapperPower());
+  wrapperCount = wrapperCount + 1;
+  wrapperPrice = Math.round(wrapperPrice * 1.5);
+  refresh();
+});
+
+
+// Les améliorations : on paie une fois, et les aides déjà achetées accélèrent aussi
+upgradeHelper.addEventListener("click", function () {
+  count = count - SETTINGS.helperUpgradePrice;
+  perSecond = perSecond + helperCount * (SETTINGS.helperUpgradePower - SETTINGS.helperPower);
+  helperUpgraded = true;
+  refresh();
+});
+upgradeBig.addEventListener("click", function () {
+  count = count - SETTINGS.bigUpgradePrice;
+  perSecond = perSecond + bigCount * (SETTINGS.bigUpgradePower - SETTINGS.bigHelperPower);
+  bigUpgraded = true;
+  refresh();
+});
+
+upgradeWrapper.addEventListener("click", function () {
+  count = count - SETTINGS.hoverUpgradePrice;
+  perSecond = perSecond + wrapperCount * (SETTINGS.hoverUpgradePower - SETTINGS.hoverHelperPower);
+  wrapperUpgraded = true;
+  refresh();
+});
+// L'usine : son bonus est calculé sur la production d'avant l'achat
+buyPlant.addEventListener("click", function () {
+  buy(plantPrice, plantPower());
+  plantPrice = plantPrice * SETTINGS.plantPriceFactor;
+  refresh();
+});
+
+// Chaque seconde : les aides produisent, et le chrono avance
+function tick() {
+  seconds = seconds + 1;
+  showTime();
+  wrap(perSecond);
+  refresh();                // si l'objectif est atteint ici, la partie est gagnée
+  if (playing && seconds >= SETTINGS.duration) { endGame(); }
+}
+
+// ===== Le tableau des scores (gardé par le navigateur) =====
+const nameInput = document.querySelector("#playerName");
+const scoresKey = SETTINGS.title + "-scores-" + SETTINGS.goal;
+function readScores() {
+  try { return JSON.parse(localStorage.getItem(scoresKey)) || []; } catch (e) { return []; }
+}
+let scores = readScores();
+try { nameInput.value = localStorage.getItem(SETTINGS.title + "-prenom") || ""; } catch (e) { /* tant pis */ }
+nameInput.addEventListener("input", function () { saveRecord(SETTINGS.title + "-prenom", nameInput.value); });
+
+// Affiche le tableau ; la partie qui vient de finir est mise en couleur
+function showScores(latest) {
+  const body = document.querySelector("#scoreRows");
+  body.textContent = "";
+  scores.forEach(function (score, i) {
+    const row = body.insertRow();
+    if (score === latest) { row.className = "latest"; }
+    [i + 1, score.name, score.gifts, score.won ? score.time + " s" : "⌛ perdu"].forEach(function (value) {
+      row.insertCell().textContent = value;
+    });
+  });
+  if (scores.length === 0) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 4;
+    cell.textContent = "Pas encore de score : à toi de jouer !";
+  }
+}
+
+// Classement : les victoires d'abord (la plus rapide en tête), puis le plus de cadeaux
+function addScore(won) {
+  const score = { name: nameInput.value.trim() || "Joueur", gifts: count, time: seconds, won: won };
+  scores.push(score);
+  scores.sort(function (a, b) {
+    if (a.won !== b.won) { return a.won ? -1 : 1; }
+    return a.won ? a.time - b.time : b.gifts - a.gifts;
+  });
+  scores = scores.slice(0, SETTINGS.scoresKept);
+  saveRecord(scoresKey, JSON.stringify(scores));
+  showScores(score);
+}
+
+// Fin de partie : gagnée si l'objectif est atteint, perdue si le temps est écoulé
+function endGame() {
+  playing = false;
+  clearInterval(clock);
+  const won = count >= SETTINGS.goal;
+  // Nouvelle clé : les anciens records (sans emballage) ne sont pas comparables
+  const recordKey = SETTINGS.title + "-emballage-" + SETTINGS.goal;
+  const record = readRecord(recordKey);
+  if (won) {
+    finalText.textContent = "🎅 Noël est sauvé ! " + SETTINGS.goal + " " + SETTINGS.unit + " en " + seconds + " s";
+  } else {
+    finalText.textContent = "⌛ Temps écoulé ! " + count + " / " + SETTINGS.goal + " " + SETTINGS.unit;
+  }
+  if (won && (record === 0 || seconds < record)) {
+    saveRecord(recordKey, seconds);
+    recordText.textContent = "Nouveau record !";
+  } else {
+    recordText.textContent = record === 0 ? "" : "Record : " + record + " s";
+  }
+  addScore(won);
+  endScreen.hidden = false;
+}
+
+function newGame() {
+  count = 0;
+  progress = 0;
+  perSecond = 0;
+  helpers = 0;
+  helperPrice = SETTINGS.helperPrice;
+  bigPrice = SETTINGS.bigHelperPrice;
+  wrapperPrice = SETTINGS.hoverHelperPrice;
+  helperCount = 0;
+  bigCount = 0;
+  helperUpgraded = false;
+  bigUpgraded = false;
+  wrapperCount = 0;
+  wrapperUpgraded = false;
+  plantPrice = SETTINGS.plantPrice;
+  seconds = 0;
+  showTime();
+  endScreen.hidden = true;
+  resetPowers();
+  playing = true;
+  refresh();
+  clearInterval(clock);
+  clock = setInterval(tick, 1000);
+}
+
+document.querySelector("#replay").addEventListener("click", newGame);
+showScores();
+newGame();
+</script>
+</body>
+</html>
