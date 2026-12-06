@@ -65,7 +65,7 @@ button { font: inherit; cursor: pointer; }
 }
 
 /* L'écran de fin, par-dessus la zone */
-#end {
+#end, #start {
   position: absolute;
   inset: 0;
   background: rgba(10, 14, 22, 0.9);
@@ -76,9 +76,9 @@ button { font: inherit; cursor: pointer; }
   gap: 12px;
   z-index: 5;
 }
-#end[hidden] { display: none; }
-#end p { font-size: 1.5rem; margin: 0; }
-#end .record { color: var(--accent); font-size: 1.1rem; }
+#end[hidden], #start[hidden] { display: none; }
+#end p, #start p { font-size: 1.5rem; margin: 0; text-align: center; }
+#end .record, #start .record { color: var(--accent); font-size: 1.1rem; }
 
 /* Les règles, sous le jeu */
 #rules {
@@ -360,6 +360,11 @@ h1 { font-family: Georgia, serif; color: var(--accent); text-shadow: 0 2px 0 #8e
         </g>
       </g>
     </svg>
+  </div>
+  <div id="start">
+    <p id="startTitle"></p>
+    <p class="record" id="startGoal"></p>
+    <button class="big-button" id="startButton">▶ Start</button>
   </div>
   <div id="end" hidden>
     <p id="final"></p>
@@ -923,7 +928,16 @@ if (online) {
 } else {
   boardMode.textContent = "📱 Scores de cet appareil seulement";
 }
-newGame();
+// La partie ne démarre qu'au clic sur Start (le chrono ne tourne pas avant)
+const startScreen = document.querySelector("#start");
+document.querySelector("#startTitle").textContent = "🎄 " + SETTINGS.title;
+document.querySelector("#startGoal").textContent = "Emballe " + SETTINGS.goal + " " + SETTINGS.unit + " en " + Math.floor(SETTINGS.duration / 60) + " min !";
+document.querySelector("#startButton").addEventListener("click", function () {
+  startScreen.hidden = true;
+  newGame();
+});
+showTime();
+refresh();
 </script>
 </body>
 </html>
